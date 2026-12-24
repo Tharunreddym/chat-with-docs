@@ -1,144 +1,48 @@
-import { ChatHistoryMessage, Document, SourceChunk, StreamCallbacks } from "./types";
+import { readEvents } from "./stream";
+import type { Document, Message, Source, StreamEvent } from "./types";
 
 const BASE = "/api";
 
-// ── Documents ──────────────────────────────────────────────────────────────────
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(BASE + path, init);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new Error("The server cannot be reached. Check your connection.");
+  }
+  if (response.ok) return response;
+  const detail = await response.json().then((body) => body.detail, () => null);
+  throw new Error(typeof detail === "string" ? detail : "The server has a problem. Try again in a moment.");
+}
 
 export async function uploadDocument(file: File): Promise<Document> {
   const form = new FormData();
   form.append("file", file);
-
-  const res = await fetch(`${BASE}/documents/upload`, {
-    method: "POST",
-    body: form,
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Upload failed" }));
-    throw new Error(err.detail ?? "Upload failed");
-  }
-
-  return res.json();
+  return (await request("/documents/upload", { method: "POST", body: form })).json();
 }
 
 export async function listDocuments(): Promise<Document[]> {
-  const res = await fetch(`${BASE}/documents`);
-  if (!res.ok) throw new Error("Failed to fetch documents");
-  const data = await res.json();
-  return data.documents;
+  return (await (await request("/documents")).json()).documents;
 }
 
-export async function deleteDocument(id: string): Promise<void> {
-  const res = await fetch(`${BASE}/documents/${id}`, { method: "DELETE" });
-  if (!res.ok) throw new Error("Failed to delete document");
+export const deleteDocument = (id: string) => request(`/documents/${id}`, { method: "DELETE" });
+
+const pageUrl = (source: Source, part = "") =>
+  `/documents/${source.document_id}/pages/${source.page}${part}?${new URLSearchParams({ chunk: String(source.chunk_id), quote: source.quote ?? "" })}`;
+
+export async function readPage(source: Source): Promise<{ text: string; highlight: [number, number] | null }> {
+  return (await request(pageUrl(source))).json();
 }
 
-// ── Chat (SSE streaming) ───────────────────────────────────────────────────────
+export const pageImageUrl = (source: Source) => BASE + pageUrl(source, "/image");
 
-export async function streamChat(
-    messages: ChatHistoryMessage[],
-    documentIds: string[] | null,
-    callbacks: StreamCallbacks
-): Promise<void> {
-  let res: Response;
-
-  try {
-    res = await fetch(`${BASE}/chat/stream`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, document_ids: documentIds }),
-    });
-  } catch (err: unknown) {
-    callbacks.onError(err instanceof Error ? err.message : "Network error");
-    return;
-  }
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Chat request failed" }));
-    callbacks.onError(err.detail ?? "Chat request failed");
-    return;
-  }
-
-  if (!res.body) {
-    callbacks.onError("No response body");
-    return;
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let gotResponse = false;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-
-      if (done) {
-        // Process any remaining buffer
-        if (buffer.trim()) {
-          processLine(buffer.trim(), callbacks);
-        }
-        if (!gotResponse) {
-          callbacks.onError("No response received from model");
-        } else {
-          callbacks.onDone();
-        }
-        break;
-      }
-
-      buffer += decoder.decode(value, { stream: true });
-
-      // Split on double newline (SSE event boundary)
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop() ?? "";
-
-      for (const part of parts) {
-        const line = part.trim();
-        if (!line) continue;
-
-        const result = processLine(line, callbacks);
-        if (result === "done") return;
-        if (result === "got_data") gotResponse = true;
-      }
-    }
-  } catch (err: unknown) {
-    callbacks.onError(err instanceof Error ? err.message : "Stream read error");
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-function processLine(
-    line: string,
-    callbacks: StreamCallbacks
-): "done" | "got_data" | "skip" {
-  // Strip "data: " prefix
-  const dataLine = line.startsWith("data: ") ? line.slice(6) : line;
-  if (!dataLine.trim()) return "skip";
-
-  try {
-    const event = JSON.parse(dataLine);
-
-    switch (event.type) {
-      case "token":
-        if (event.content) {
-          callbacks.onToken(event.content);
-          return "got_data";
-        }
-        break;
-      case "sources":
-        callbacks.onSources((event.sources ?? []) as SourceChunk[]);
-        return "got_data";
-      case "done":
-        callbacks.onDone();
-        return "done";
-      case "error":
-        callbacks.onError(event.error ?? "Unknown error");
-        return "done";
-    }
-  } catch {
-    // Not valid JSON, skip
-  }
-
-  return "skip";
+export async function* askQuestion(messages: Message[], documentIds: string[], signal: AbortSignal): AsyncGenerator<StreamEvent> {
+  const response = await request("/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: messages.map(({ role, content }) => ({ role, content })), document_ids: documentIds }),
+    signal,
+  });
+  if (response.body) yield* readEvents(response.body);
 }

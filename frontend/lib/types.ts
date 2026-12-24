@@ -1,36 +1,39 @@
 export interface Document {
   id: string;
   filename: string;
+  kind: "pdf" | "docx" | "txt" | "md";
+  status: "processing" | "ready" | "failed";
+  error: string | null;
   page_count: number;
   chunk_count: number;
-  uploaded_at: string;
   size_bytes: number;
+  uploaded_at: string;
 }
 
-export interface SourceChunk {
+export interface Source {
+  number: number;
+  chunk_id: number;
   document_id: string;
   filename: string;
+  kind: Document["kind"];
   page: number;
-  text_preview: string;
+  text: string;
+  /** The sentence that backs the claim, once the answer is complete. */
+  quote?: string;
 }
 
 export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
-  sources?: SourceChunk[];
-  streaming?: boolean;
-  error?: boolean;
+  sources?: Source[];
+  cited?: number[];
+  state?: "streaming" | "stopped";
+  error?: string;
 }
 
-export interface ChatHistoryMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-
-export interface StreamCallbacks {
-  onToken: (token: string) => void;
-  onSources: (sources: SourceChunk[]) => void;
-  onDone: () => void;
-  onError: (err: string) => void;
-}
+export type StreamEvent =
+  | { type: "sources"; sources: Source[]; question: string }
+  | { type: "token"; content: string }
+  | { type: "done"; cited: number[]; quotes: Record<string, string> }
+  | { type: "error"; error: string };

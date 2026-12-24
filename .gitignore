@@ -39,3 +39,9 @@ Thumbs.db
 # Vector store cache
 *.faiss
 *.pkl
+
+# Documents and search index
+backend/data/
+next-env.d.ts
+test-results/
+*.tsbuildinfo

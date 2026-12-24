@@ -17,7 +17,7 @@ Install these plugins in IntelliJ IDEA:
 ### 2. Configure Python SDK
 - `File > Project Structure > SDKs > + > Python SDK`
 - Choose **Virtualenv Environment** → New
-- Base interpreter: Python 3.11
+- Base interpreter: Python 3.13
 - Location: `backend/venv`
 - Click OK
 
@@ -48,7 +48,7 @@ pip install -r requirements.txt
 
 ### 1. Configure Node.js
 - `File > Settings > Languages & Frameworks > Node.js`
-- Set Node interpreter to your Node 18+ install
+- Set Node interpreter to your Node 22+ install
 
 ### 2. Create a Run Configuration for the frontend
 - `Run > Edit Configurations > + > npm`
