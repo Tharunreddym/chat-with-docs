@@ -1,37 +1,29 @@
-"""Streaming chat endpoint using Server-Sent Events."""
-import json
-
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.models.schemas import ChatRequest
-from app.services.chat_service import stream_chat
+from app.api.deps import Documents, Workspace
+from app.schemas import ChatRequest
+from app.services import embeddings
+from app.services.answer import answer
+from app.services.search import Passage, search
 
 router = APIRouter()
 
 
 @router.post("/stream")
-async def chat_stream(request: ChatRequest):
-    if not request.messages:
-        raise HTTPException(400, "messages array must not be empty.")
+async def chat_stream(body: ChatRequest, request: Request, workspace: Workspace, documents: Documents):
+    """Streams the answer as server-sent events: sources, then tokens, then done or error."""
+    if body.messages[-1].role != "user" or not body.messages[-1].content.strip():
+        raise HTTPException(400, "The last message must be a question.")
+    request.app.state.question_limit.check(request)
 
-    last_role = request.messages[-1].role
-    if last_role != "user":
-        raise HTTPException(400, "Last message must be from the user.")
-
-    async def event_generator():
-        try:
-            async for chunk in stream_chat(request.messages, request.document_ids):
-                yield chunk
-        except Exception as exc:
-            error_payload = json.dumps({"type": "error", "error": str(exc)})
-            yield f"data: {error_payload}\n\n"
+    def find(question: str) -> list[Passage]:
+        ids = documents.ready_ids(workspace, body.document_ids)
+        with documents.db.connect() as db:
+            return search(db, question, ids, embeddings.get_embedder(), documents.settings.top_k_results)
 
     return StreamingResponse(
-        event_generator(),
+        answer(body.messages, find, request.app.state.model),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

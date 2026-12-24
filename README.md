@@ -1,110 +1,92 @@
 # Chat with Your Documents
 
-A full-stack RAG (Retrieval-Augmented Generation) application that lets you upload PDF or Word documents and chat with them using OpenAI GPT-4o. Responses stream token-by-token via Server-Sent Events with inline source citations.
+Upload PDF, Word, text or Markdown files and ask questions. Every claim in the answer has a number. Click it and you see the page with the sentence marked.
 
-## Tech Stack
+![An answer with its source marked on the PDF page](docs/answer.png)
 
-| Layer | Technology |
-|-------|-----------|
-| Backend | Python 3.11, FastAPI |
-| AI | OpenAI GPT-4o |
-| Embeddings | OpenAI `text-embedding-3-small` |
-| Vector Store | In-memory (FAISS) — swap for Pinecone easily |
-| Document Parsing | LangChain, PyMuPDF, python-docx |
-| Streaming | Server-Sent Events (SSE) |
-| Frontend | Next.js 14, React, TypeScript, Tailwind CSS |
+## How an answer is made
 
-## Features
+1. **Understand the question.** "And how much does it cost?" only makes sense with the talk before it, so the language model first rewrites it as a complete question.
+2. **Search.** Vectors find passages with the same meaning, even in other words. A word index (BM25) helps to order close results.
+3. **Answer.** The model gets the best six passages with numbers and may use nothing else. The answer streams in as it is written.
+4. **Check.** References to passages that do not exist are removed while the text arrives. For every source, the server picks the sentence that fits the claim best, and the page view marks it.
 
-- Upload PDF and Word (.docx) documents
-- Chunking with overlap via LangChain text splitters
-- Dense vector retrieval with OpenAI embeddings + FAISS
-- GPT-4o answers with inline `[Source: page N]` citations
-- Token-by-token streaming — first token < 500ms
-- Multi-document support per session
-- Clean chat UI with upload progress
+If the search finds nothing, the app says so and does not ask the model at all.
 
-## Project Structure
+## Does the search work?
 
-```
-chat-with-docs/
-├── backend/
-│   ├── app/
-│   │   ├── api/          # FastAPI route handlers
-│   │   ├── core/         # Config, settings
-│   │   ├── models/       # Pydantic schemas
-│   │   ├── services/     # RAG pipeline, document processing
-│   │   └── utils/        # Helpers
-│   ├── tests/
-│   ├── requirements.txt
-│   └── main.py
-├── frontend/
-│   ├── app/              # Next.js 14 app router
-│   ├── lib/              # API client, types
-│   └── package.json
-├── .env.example
-└── docker-compose.yml
-```
+I measured it with 58 questions. Most of them avoid the words of the text.
 
-## Quick Start
+| Search | Right passage first | In the top 5 |
+|---|---|---|
+| First version of this project (TF-IDF) | 22% | 41% |
+| Words only (BM25) | 50% | 66% |
+| **Now (vectors plus words)** | **78%** | **97%** |
 
-### Prerequisites
-- Python 3.11+
-- Node.js 18+
-- OpenAI API key
+The set is small and written for this project, so read it as a comparison and not as a promise. [The method, all numbers and their limits](backend/eval/README.md). CI repeats the measurement on every change.
 
-### 1. Clone & configure
+## What it does
+
+* Searches one, several or all of your documents at once
+* Shows the real PDF page, or the text for other files, with the passage marked
+* Keeps documents after a restart, and gives every browser its own private set
+* Reads files in the background, and explains what is wrong with a scan, a password or a damaged file
+* Reads tables in Word files
+* Works without an API key: it then answers with the best matching sentences
+
+## Start it
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/chat-with-docs.git
-cd chat-with-docs
-cp .env.example .env
-# Edit .env and add your OPENAI_API_KEY
+cp .env.example .env      # add GROQ_API_KEY for full answers, or leave it empty
+docker compose up --build -d --wait
 ```
 
-### 2. Backend
+Open http://localhost:3000.
+
+Without Docker you need Python 3.12 and Node 22.18 or newer:
 
 ```bash
-cd backend
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+cd backend && python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+uvicorn main:app --reload        # port 8000
 ```
-
-### 3. Frontend
 
 ```bash
-cd frontend
-npm install
-npm run dev
+cd frontend && npm install && npm run dev     # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000)
+| Command | What it does |
+|---|---|
+| `pytest` in `backend` | Server tests, with a simulated language model |
+| `python -m eval.run` in `backend` | Measures the search |
+| `npm test` in `frontend` | Tests for streaming and text formatting |
+| `npm run e2e` in `frontend` | Browser tests against a running app without an API key |
 
-## IntelliJ Setup
+## Built with
 
-See [INTELLIJ_SETUP.md](INTELLIJ_SETUP.md) for step-by-step IDE configuration.
+FastAPI, SQLite with its FTS5 word index, `bge-small-en-v1.5` through fastembed, PyMuPDF, python-docx, LangChain text splitters, Next.js, React and TypeScript.
 
-## API Endpoints
+**One SQLite file instead of a vector database.** It holds text, vectors and word index together, so deleting a document deletes everything about it in one step. All vectors of the chosen documents are compared, which is fine for some ten thousand passages. A service for many users would move to PostgreSQL with pgvector. The change stays inside [`search.py`](backend/app/services/search.py) and [`db.py`](backend/app/core/db.py).
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/api/documents/upload` | Upload PDF or DOCX |
-| `GET` | `/api/documents` | List uploaded documents |
-| `DELETE` | `/api/documents/{id}` | Remove a document |
-| `POST` | `/api/chat/stream` | Stream chat response (SSE) |
-| `GET` | `/api/health` | Health check |
+**Any model with an OpenAI-compatible API.** The default is `openai/gpt-oss-20b` on Groq. Set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` for another one.
 
-## Environment Variables
+**Your text.** The search model runs on your own server. When you ask, the best passages go to the language model provider.
 
-```env
-OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
-MAX_UPLOAD_SIZE_MB=50
-CHUNK_SIZE=800
-CHUNK_OVERLAP=150
-TOP_K_RESULTS=5
-CORS_ORIGINS=http://localhost:3000
-```
+## Settings
+
+| Variable | Default | |
+|---|---|---|
+| `GROQ_API_KEY` or `LLM_API_KEY` | empty | Key for the language model |
+| `LLM_BASE_URL`, `LLM_MODEL` | Groq, `openai/gpt-oss-20b` | Which model answers |
+| `EMBEDDINGS` | `local` | `off` searches by words only and saves memory |
+| `DATA_DIR` | `./data` | Files and database. Put this on a permanent disk |
+| `RETENTION_DAYS` | `0` | Deletes documents after this many days |
+| `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K_RESULTS` | 800, 150, 6 | How passages are cut and how many are used |
+| `QUESTIONS_PER_MINUTE`, `UPLOADS_PER_HOUR` | 20, 40 | Limits per address |
+| `API_URL` | `http://localhost:8000` | Backend address, set when building the frontend |
+
+## Limits
+
+* Scans have no text, so they need text recognition before you upload them.
+* There are no accounts. A random cookie is the key to your documents, so another browser starts empty.
+* The search model is made for English. Other languages work less well.
