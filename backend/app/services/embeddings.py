@@ -20,7 +20,8 @@ class LocalEmbedder:
         self.model = TextEmbedding(name)
 
     def documents(self, texts: list[str]) -> np.ndarray:
-        return _unit(np.array(list(self.model.passage_embed(texts, batch_size=32)), dtype=np.float32))
+        # Small batches: 32 at once needs more memory than a small server has.
+        return _unit(np.array(list(self.model.passage_embed(texts, batch_size=4)), dtype=np.float32))
 
     def question(self, text: str) -> np.ndarray:
         return _unit(np.array(list(self.model.query_embed(text)), dtype=np.float32))[0]
