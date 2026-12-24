@@ -1,5 +1,5 @@
 #!/bin/sh
-# Uploads a document to the running site, asks a question about it and deletes it again.
+# Uploads a document to the running site, asks a few questions about it and deletes it again.
 # Usage: sh scripts/live_check.sh https://chat-with-docs-six.vercel.app
 set -eu
 url=$1/api
@@ -19,8 +19,21 @@ for _ in $(seq 60); do
 done
 echo "$list" | grep '"ready"'
 
-call -N -H 'content-type: application/json' "$url/chat/stream" \
-  -d '{"messages":[{"role":"user","content":"'"${QUESTION:-How long does the battery take to charge?}"'"}]}' > /tmp/answer.txt
+ask() { # question, pattern that the answer must contain
+  call -N -H 'content-type: application/json' "$url/chat/stream" \
+    -d "{\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}]}" > /tmp/answer.txt
+  text=$(sed -n 's/^data: {"type": "token", "content": "\(.*\)"}$/\1/p' /tmp/answer.txt | tr -d '\n')
+  echo "Q: $1"
+  echo "A: $text"
+  if ! echo "$text" | grep -qiE "$2"; then echo "   WRONG, expected $2"; failed=1; fi
+}
+failed=0
+for _ in 1 2 3; do
+  ask "How long does the battery take to charge?" "hour"
+  ask "How far can I ride in Turbo mode?" "40 *(km|kilomet)"
+  ask "What does the warranty cover?" "five years|5 years"
+done
+ask "¿Cuánto tarda en cargarse la batería?" "hora"
+tail -3 /tmp/answer.txt
 call -X DELETE "$url/documents/$id"
-grep -v '"type": *"sources"' /tmp/answer.txt | cut -c1-300 | head -60
-if grep -q '"error"' /tmp/answer.txt; then exit 1; fi
+exit $failed
