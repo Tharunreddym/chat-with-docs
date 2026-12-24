@@ -155,6 +155,8 @@ def split_sentences(text: str) -> list[str]:
 
 def find_quotes(text: str, passages: list[Passage], cited: list[int]) -> dict[int, str]:
     """For every source, the sentence in it that fits best to what the answer says with that number."""
+    # Models write both "two years [1]." and "two years. [1]". The number belongs to the sentence before it.
+    text = re.sub(r"([.!?])\s*((?:\[\d+\]\s*)+)", r" \2\1 ", text)
     quotes = {}
     for number in cited:
         claims = " ".join(line for line in re.split(r"(?<=[.!?])\s+|\n", text) if f"[{number}]" in line)

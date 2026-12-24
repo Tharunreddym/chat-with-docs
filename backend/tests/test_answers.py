@@ -62,6 +62,13 @@ def test_the_model_gets_numbered_passages_and_the_rules(smart_client, model_serv
     assert "warranty" not in system["content"]
 
 
+def test_the_sentence_is_also_found_when_the_number_follows_the_period(smart_client, model_server):
+    upload(smart_client, "a.txt", b"Shops open at nine. The warranty lasts two years. Keep the receipt.")
+    model_server.replies = ["Hello there. The warranty lasts two years. [1] Shops are nice."]
+    answer = ask(smart_client, "How long does the warranty last?")
+    assert answer["quotes"] == {"1": "The warranty lasts two years."}
+
+
 def test_the_sentence_behind_a_claim_is_found(smart_client, model_server):
     document = upload(smart_client, "a.txt", b"Shops open at nine. The warranty lasts two years. Keep the receipt.")
     model_server.replies = ["Your warranty is valid for two years [1]. Shops are nice."]
