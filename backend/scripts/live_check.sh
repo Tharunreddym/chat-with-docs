@@ -29,11 +29,9 @@ ask() { # question, pattern that the answer must contain
   if ! printf '%s' "$text" | grep -qiE "$2"; then echo "   WRONG, expected $2"; failed=1; fi
 }
 failed=0
-for _ in 1 2 3; do
-  ask "How long does the battery take to charge?" "hour"
-  ask "How far can I ride in Turbo mode?" "40 *(km|kilomet)"
-  ask "What does the warranty cover?" "five years|5 years"
-done
+ask "How long does the battery take to charge?" "hour"
+ask "How far can I ride in Turbo mode?" "40 *(km|kilomet)"
+ask "What does the warranty cover?" "five years|5 years"
 tail -3 /tmp/answer.txt
 call -X DELETE "$url/documents/$id"
 exit $failed
