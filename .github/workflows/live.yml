@@ -1,0 +1,18 @@
+name: Live demo
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [backend/scripts/live_check.sh, .github/workflows/live.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Upload, ask, delete
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh backend/scripts/live_check.sh https://chat-with-docs-six.vercel.app
